@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Disposable source and installed-tree controls; never mutate the checkout."""
 
-import importlib.util
-import os
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,9 +12,6 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("package_addon", Path(os.environ["TOOLS_ROOT"]) / "helpers/addon-package.py")
-package = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(package)
 
 
 class PackageContractTest(unittest.TestCase):
@@ -25,16 +21,23 @@ class PackageContractTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         shutil.copytree(ROOT / "addon", self.root / "addon")
         shutil.copyfile(ROOT / "package.files", self.root / "package.files")
-        self.archive = self.root / "package.zip"
+        self.archive = self.root / "dist/@aviorstudio_gd-router.zip"
 
     def build(self, succeeds=True):
-        try:
-            package.build(self.root / "addon", self.root / "package.files", self.archive, script_uids=True)
-        except ValueError as error:
-            self.assertFalse(succeeds, str(error))
-            return str(error)
-        self.assertTrue(succeeds, "package mutation unexpectedly passed")
-        return ""
+        result = subprocess.run([
+            "akros", "package", "--tag", "build", "--addon", "@aviorstudio_gd-router",
+            "--output", "dist", "--script-uids", "true",
+        ], cwd=self.root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+        return result.stderr
+
+    def verify(self, installed=None):
+        args = ["akros", "package", "--verify-addon", str(self.archive), "--script-uids", "true"]
+        if installed is not None:
+            args.extend(["--installed", str(installed)])
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.archive.with_name("checksums.txt").write_text(f"{digest}  {self.archive.name}\n")
+        subprocess.run(args, cwd=self.root, check=True, capture_output=True, text=True, timeout=15)
 
     def test_reproducible_known_good(self):
         self.build()
@@ -50,38 +53,38 @@ class PackageContractTest(unittest.TestCase):
         declared = manifest.read_text()
         sidecar.unlink()
         manifest.write_text(declared.replace(relative + "\n", ""))
-        self.assertIn("GDScript requires a UID sidecar", self.build(False))
+        self.assertIn("Missing UID sidecar", self.build(False))
         sidecar.write_bytes(original)
         manifest.write_text(declared)
         self.build()
 
     def test_malformed_uid_fails(self):
         (self.root / "addon/src/core/route_result.gd.uid").write_text("not a UID\n")
-        self.assertIn("script UIDs must be valid and unique", self.build(False))
+        self.assertIn("Expected a Godot UID", self.build(False))
 
     def test_manifest_only_uid_removal_fails(self):
         manifest = self.root / "package.files"
         manifest.write_text(manifest.read_text().replace("src/core/route_result.gd.uid\n", ""))
-        self.assertIn("source differs from the closed manifest", self.build(False))
+        self.assertIn("files differ from package.files", self.build(False))
 
     def test_source_only_uid_removal_fails(self):
         (self.root / "addon/src/core/route_result.gd.uid").unlink()
-        self.assertIn("source differs from the closed manifest", self.build(False))
+        self.assertIn("files differ from package.files", self.build(False))
 
     def test_duplicate_uid_fails(self):
         shutil.copyfile(self.root / "addon/autoload.gd.uid", self.root / "addon/src/core/route_result.gd.uid")
-        self.assertIn("script UIDs must be valid and unique", self.build(False))
+        self.assertIn("Invalid or duplicate Godot UID", self.build(False))
 
     def test_undeclared_uid_fails(self):
         (self.root / "addon/extra.gd.uid").write_text("uid://extra\n")
-        self.assertIn("source differs from the closed manifest", self.build(False))
+        self.assertIn("files differ from package.files", self.build(False))
 
     def test_complete_installed_tree_controls(self):
         self.build()
         installed = self.root / "installed"
         with zipfile.ZipFile(self.archive) as archive:
             archive.extractall(installed)
-        package.verify(self.archive, self.root / "package.files", source=self.root / "addon", installed=installed, script_uids=True)
+        self.verify(installed)
         for relative, extra_name in (
             ("src/core/route_result.gd.uid", "generated.gd.uid"),
             ("plugin.cfg", "unexpected.cfg"),
@@ -97,11 +100,11 @@ class PackageContractTest(unittest.TestCase):
                         target.write_bytes(original + b"mutated\n")
                     else:
                         extra.write_text("unexpected\n")
-                    with self.assertRaises(ValueError):
-                        package.verify(self.archive, self.root / "package.files", source=self.root / "addon", installed=installed, script_uids=True)
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        self.verify(installed)
                     target.write_bytes(original)
                     extra.unlink(missing_ok=True)
-                    package.verify(self.archive, self.root / "package.files", source=self.root / "addon", installed=installed, script_uids=True)
+                    self.verify(installed)
 
     def test_archive_path_and_byte_controls(self):
         self.build()
@@ -120,10 +123,10 @@ class PackageContractTest(unittest.TestCase):
                         archive.writestr(info, content)
                     if mutation == "unexpected":
                         archive.writestr("unexpected.cfg", b"unexpected\n")
-                with self.assertRaises(ValueError):
-                    package.verify(self.archive, self.root / "package.files", source=self.root / "addon", script_uids=True)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.verify()
                 self.archive.write_bytes(original)
-                package.verify(self.archive, self.root / "package.files", source=self.root / "addon", script_uids=True)
+                self.verify()
 
 
 if __name__ == "__main__":
