@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 godot="${GODOT_BIN:-godot}"
 archive="${1:-$root/dist/@aviorstudio_gd-router.zip}"
+archive=$(realpath -e -- "$archive")
 fixtures="$root/tests/package_fixture"
 tmp="$(mktemp -d)"
 cleanup() {
@@ -15,11 +16,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-python3 "$TOOLS_ROOT/helpers/addon-package.py" verify --archive "$archive" --source "$root/addon" --manifest "$root/package.files" --script-uids
+(cd "$root" && akros package --verify-addon "$archive" --script-uids true)
 
 check_install() {
-  python3 "$TOOLS_ROOT/helpers/addon-package.py" verify --archive "$archive" --source "$root/addon" --manifest "$root/package.files" --script-uids \
-    --installed "$1/addons/@aviorstudio_gd-router"
+  (cd "$root" && akros package --verify-addon "$archive" --script-uids true \
+    --installed "$1/addons/@aviorstudio_gd-router")
 }
 
 run_editor() {
@@ -60,7 +61,7 @@ run_editor "$owned" "$tmp/enable.log" --script res://enable_plugin.gd
 grep -Fqx 'PASS gd-router package_enable reachable=1' "$tmp/enable.log"
 grep -Eq '^GdRouter="\*(res://addons/@aviorstudio_gd-router/autoload.gd|uid://[a-z0-9]+)"$' "$owned/project.godot"
 run_editor "$owned" "$tmp/restart.log" --quit-after 2
-python3 "$TOOLS_ROOT/helpers/godot-test.py" --binary "$godot" --project "$owned" --program "$owned/smoke.gd" --sentinel "PASS gd-router package_smoke reachable=1" --timeout 45
+GODOT_BIN="$godot" akros godot test --project "$owned" --script "$owned/smoke.gd" --sentinel "PASS gd-router package_smoke reachable=1" --timeout 45
 check_install "$owned"
 web_dir="$root/dist/web-smoke"
 test -s "$web_dir/index.html"

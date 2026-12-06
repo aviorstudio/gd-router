@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
 """Run the owned engine failure corpus against the shared assertion runner."""
-import contextlib
-import importlib.util
-import io
-import os
 from pathlib import Path
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("shared_godot_assertions", Path(os.environ["TOOLS_ROOT"]) / "helpers/godot-test.py")
-native = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(native)
 
 class RouterRunnerControls(unittest.TestCase):
     def execute(self, name, sentinel, timeout=45):
-        native.run(os.environ["GODOT_BIN"], ROOT, ROOT / "tests/runner_fixtures" / name,
-                   sentinel, timeout, environment=os.environ.copy())
+        subprocess.run([
+            "akros", "godot", "test", "--project", str(ROOT), "--script", str(ROOT / "tests/runner_fixtures" / name),
+            "--sentinel", sentinel, "--timeout", str(timeout),
+        ], cwd=ROOT, check=True, timeout=timeout + 10)
 
     def test_failure_corpus_then_restored_pass(self):
         controls = [
@@ -27,7 +23,7 @@ class RouterRunnerControls(unittest.TestCase):
             ("does-not-exist.gd", "PASS runner-control missing", 45),
         ]
         for name, sentinel, timeout in controls:
-            with self.subTest(control=name), self.assertRaises((ValueError, OSError)):
+            with self.subTest(control=name), self.assertRaises(subprocess.CalledProcessError):
                 self.execute(name, sentinel, timeout)
         self.execute("pass.gd", "PASS runner-control reachable=1 assertions=1")
 
