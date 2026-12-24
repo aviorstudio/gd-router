@@ -3,6 +3,13 @@ version = 2
 [[recipes]]
 name = "godot-addon"
 path = "addon"
+[workflows]
+ci = "godot-addon"
+merge = "ci"
+
+[workflows.release]
+kind = "godot-addon"
+addon = "@aviorstudio_gd-router"
 
 [merge]
 mode = "auto"
@@ -16,6 +23,3 @@ managed = ["nicodes/komizo/*"]
 name = "Godot Addons"
 kind = "package"
 component = "gd-router"
-
-[workflows]
-ci = "godot-addon"
